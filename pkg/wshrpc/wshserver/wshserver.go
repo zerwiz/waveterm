@@ -945,7 +945,29 @@ func (ws *WshServer) BlocksListCommand(
 }
 
 func (ws *WshServer) WorkspaceListCommand(ctx context.Context) ([]wshrpc.WorkspaceInfoData, error) {
-	workspaceList, err := wcore.ListWorkspaces(ctx)
+	return workspaceListInternal(ctx, false)
+}
+
+// WorkspaceListAllCommand is the CLI-only counterpart backing wsh workspace
+// list / wsh blocks list: it includes unsaved (scratch) workspaces too,
+// since CLI tooling needs visibility into every live workspace's tabs and
+// blocks regardless of whether the user has named it. WorkspaceListCommand
+// itself is also called from emain (Electron Workspace menu, Alt+Ctrl+N
+// workspace switching), which relies on unsaved workspaces staying
+// excluded there to avoid blank menu entries and shortcut slots - so it
+// must keep its original behavior unchanged.
+func (ws *WshServer) WorkspaceListAllCommand(ctx context.Context) ([]wshrpc.WorkspaceInfoData, error) {
+	return workspaceListInternal(ctx, true)
+}
+
+func workspaceListInternal(ctx context.Context, includeUnsaved bool) ([]wshrpc.WorkspaceInfoData, error) {
+	var workspaceList waveobj.WorkspaceList
+	var err error
+	if includeUnsaved {
+		workspaceList, err = wcore.ListAllWorkspaces(ctx)
+	} else {
+		workspaceList, err = wcore.ListWorkspaces(ctx)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("error listing workspaces: %w", err)
 	}
@@ -1253,32 +1275,6 @@ func (ws WshServer) SendTelemetryCommand(ctx context.Context) error {
 	return wcloud.SendAllTelemetry(wstore.GetClientId())
 }
 
-func (ws *WshServer) WaveAIEnableTelemetryCommand(ctx context.Context) error {
-	// Enable telemetry in config
-	meta := waveobj.MetaMapType{
-		wconfig.ConfigKey_TelemetryEnabled: true,
-	}
-	err := wconfig.SetBaseConfigValue(meta)
-	if err != nil {
-		return fmt.Errorf("error setting telemetry enabled: %w", err)
-	}
-
-	// Record the telemetry event
-	event := telemetrydata.MakeTEvent("waveai:enabletelemetry", telemetrydata.TEventProps{})
-	err = telemetry.RecordTEvent(ctx, event)
-	if err != nil {
-		log.Printf("error recording waveai:enabletelemetry event: %v", err)
-	}
-
-	// Immediately send telemetry to cloud
-	err = wcloud.SendAllTelemetry(wstore.GetClientId())
-	if err != nil {
-		log.Printf("error sending telemetry after enabling: %v", err)
-	}
-
-	return nil
-}
-
 func (ws *WshServer) GetWaveAIChatCommand(ctx context.Context, data wshrpc.CommandGetWaveAIChatData) (*uctypes.UIChat, error) {
 	aiChat := chatstore.DefaultChatStore.Get(data.ChatId)
 	if aiChat == nil {
@@ -1289,10 +1285,6 @@ func (ws *WshServer) GetWaveAIChatCommand(ctx context.Context, data wshrpc.Comma
 		return nil, fmt.Errorf("error converting AI chat to UI chat: %w", err)
 	}
 	return uiChat, nil
-}
-
-func (ws *WshServer) GetWaveAIRateLimitCommand(ctx context.Context) (*uctypes.RateLimitInfo, error) {
-	return aiusechat.GetGlobalRateLimit(), nil
 }
 
 func (ws *WshServer) WaveAIToolApproveCommand(ctx context.Context, data wshrpc.CommandWaveAIToolApproveData) error {
